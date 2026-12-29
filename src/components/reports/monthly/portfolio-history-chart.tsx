@@ -228,8 +228,8 @@ export function PortfolioHistoryChart({
 
   const topMargin = 165;
   const bottomMargin = 195;
-  const leftMargin = 145;
-  const rightMargin = 115;
+  const leftMargin = 185;
+  const rightMargin = 155;
 
   const plotWidth =
     CHART_WIDTH -
@@ -475,19 +475,161 @@ export function PortfolioHistoryChart({
     });
   }
 
-  // Stagger nearby interval labels without changing the time axis.
-  for (let index = 1; index < intervalGainLabels.length; index += 1) {
-    const current = intervalGainLabels[index];
-    const previous = intervalGainLabels[index - 1];
+  // Collision-aware placement of interval gain labels.
+  type LabelBounds = {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  };
 
-    if (
-      Math.abs(current.x - previous.x) < 110 &&
-      Math.abs(current.y - previous.y) < 24
-    ) {
-      current.y = previous.y + 24;
+  function labelBounds(
+    x: number,
+    y: number,
+    text: string,
+    fontSize: number,
+  ): LabelBounds {
+    const width = text.length * fontSize * 0.64 + 12;
+
+    return {
+      left: x - width / 2,
+      right: x + width / 2,
+      top: y - fontSize - 5,
+      bottom: y + 6,
+    };
+  }
+
+  function overlaps(a: LabelBounds, b: LabelBounds): boolean {
+    return a.left < b.right &&
+      a.right > b.left &&
+      a.top < b.bottom &&
+      a.bottom > b.top;
+  }
+
+  function portfolioLabelY(p: PositionedHistoryPoint): number {
+    const next = positionedPoints[p.index + 1];
+
+    return p.portfolioY - (
+      p.point.isYearEndCheckpoint ? 40 :
+      next?.point.isYearEndCheckpoint ? 32 : 18
+    );
+  }
+
+  function crossesLine(
+    bounds: LabelBounds,
+    line: { x: number; y: number }[],
+  ): boolean {
+    for (let i = 1; i < line.length; i += 1) {
+      const a = line[i - 1];
+      const b = line[i];
+
+      const start = Math.max(bounds.left, a.x);
+      const end = Math.min(bounds.right, b.x);
+
+      if (start > end || a.x === b.x) continue;
+
+      const interpolate = (x: number) =>
+        a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+
+      const minY = Math.min(interpolate(start), interpolate(end));
+      const maxY = Math.max(interpolate(start), interpolate(end));
+
+      if (
+        minY <= bounds.bottom + 5 &&
+        maxY >= bounds.top - 5
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  const occupied: LabelBounds[] = [];
+
+  for (const p of positionedPoints) {
+    const special = p.point.isYearEndCheckpoint;
+
+    occupied.push(labelBounds(
+      p.x,
+      portfolioLabelY(p),
+      formatAmount(p.point.totalValueBase),
+      special ? 18 : 15,
+    ));
+
+    occupied.push({
+      left: p.x - 15,
+      right: p.x + 15,
+      top: p.portfolioY - 15,
+      bottom: p.portfolioY + 15,
+    });
+
+    if (p.contributionY !== null) {
+      occupied.push(labelBounds(
+        p.x,
+        p.contributionY + (special ? 48 : 27),
+        formatAmount(p.point.cumulativeContributionsBase ?? 0),
+        special ? 17 : 14,
+      ));
+
+      occupied.push({
+        left: p.x - 15,
+        right: p.x + 15,
+        top: p.contributionY - 15,
+        bottom: p.contributionY + 15,
+      });
     }
   }
 
+  const annualDates = new Set(
+    positionedPoints
+      .filter(p => p.point.isYearEndCheckpoint)
+      .map(p => p.point.asOfDate),
+  );
+
+  const prioritizedLabels = [...intervalGainLabels].sort(
+    (a, b) => {
+      const priority = (key: string) =>
+        key.split(":").some(date => annualDates.has(date)) ? 1 : 0;
+
+      return priority(b.key) - priority(a.key) || a.x - b.x;
+    },
+  );
+
+  const visibleGainLabels: IntervalGainLabel[] = [];
+
+  for (const label of prioritizedLabels) {
+    const text = `${formatSignedAmount(label.value)} ${baseCurrency}`;
+
+    let placed = false;
+
+    for (const dx of [0, -18, 18, -36, 36]) {
+      if (placed) break;
+
+      for (const dy of [0, 20, -20, 40, -40, 60, -60, 80, -80, 100, -100]) {
+        const x = label.x + dx;
+        const y = label.y + dy;
+        const bounds = labelBounds(x, y, text, 14);
+
+        if (
+          bounds.left < leftMargin ||
+          bounds.right > CHART_WIDTH - 12 ||
+          bounds.top < topMargin ||
+          bounds.bottom > topMargin + plotHeight ||
+          occupied.some(other => overlaps(bounds, other)) ||
+          crossesLine(bounds, portfolioLinePoints) ||
+          crossesLine(bounds, contributionLinePoints)
+        ) {
+          continue;
+        }
+
+        visibleGainLabels.push({ ...label, x, y });
+        occupied.push(bounds);
+        placed = true;
+        break;
+      }
+    }
+  }
   const latestPoint =
     sortedPoints.at(-1) ?? null;
 
@@ -719,7 +861,7 @@ export function PortfolioHistoryChart({
                 />
 
                 <text
-                  x={specialPoint.x}
+                  x={Math.max(100, Math.min(CHART_WIDTH - 100, specialPoint.x))}
                   y={topMargin - 28}
                   textAnchor="middle"
                   fontSize={14}
@@ -759,7 +901,7 @@ export function PortfolioHistoryChart({
             />
           )}
 
-          {intervalGainLabels.map(
+          {visibleGainLabels.map(
             (label) => (
               <text
                 key={label.key}
@@ -828,7 +970,7 @@ export function PortfolioHistoryChart({
 
                   <text
                     x={x}
-                    y={portfolioY - (isSpecial ? 40 : 18)}
+                    y={portfolioLabelY(positionedPoint)}
                     textAnchor="middle"
                     fontSize={isSpecial ? 18 : 15}
                     fontWeight={isSpecial ? 700 : 600}

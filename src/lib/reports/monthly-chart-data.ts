@@ -1,4 +1,4 @@
-﻿import type { Database } from "@/types/database.types";
+import type { Database } from "@/types/database.types";
 
 type ReportRunRow =
   Database["public"]["Tables"]["portfolio_report_runs"]["Row"];
@@ -17,6 +17,7 @@ export type MonthlyReportRun = Pick<
   | "id"
   | "workspace_id"
   | "report_type"
+  | "is_year_end_checkpoint"
   | "as_of_date"
   | "revision"
   | "status"
@@ -173,6 +174,7 @@ export type PortfolioHistoryPoint = {
   revision: number | null;
   status: string;
   source: "historical" | "report";
+  isYearEndCheckpoint: boolean;
 
   totalValueBase: number;
   cumulativeContributionsBase: number | null;
@@ -877,6 +879,7 @@ function buildHistoryChart(
           revision: null,
           status: "historical",
           source: "historical",
+          isYearEndCheckpoint: historicalPoint.as_of_date === "2025-12-29",
 
           totalValueBase,
           cumulativeContributionsBase,
@@ -958,6 +961,7 @@ function buildHistoryChart(
 
           status: run.status,
           source: "report",
+          isYearEndCheckpoint: run.is_year_end_checkpoint === true,
 
           totalValueBase,
           cumulativeContributionsBase,

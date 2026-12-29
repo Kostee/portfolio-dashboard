@@ -283,7 +283,7 @@ export default async function MonthlyReportDetailsPage({
     supabase
       .from("portfolio_report_runs")
       .select(
-        "id, workspace_id, report_type, as_of_date, revision, status, base_currency, item_count, total_value_base, prepared_at, generated_at, contribution_baseline_id, contribution_baseline_date, cumulative_contributions_base"
+        "id, workspace_id, report_type, as_of_date, revision, status, base_currency, item_count, total_value_base, prepared_at, generated_at, contribution_baseline_id, contribution_baseline_date, cumulative_contributions_base, is_year_end_checkpoint"
       )
       .eq(
         "workspace_id",
@@ -322,7 +322,7 @@ export default async function MonthlyReportDetailsPage({
     supabase
       .from("portfolio_report_runs")
       .select(
-        "id, workspace_id, report_type, as_of_date, revision, status, base_currency, item_count, total_value_base, prepared_at, generated_at, contribution_baseline_id, contribution_baseline_date, cumulative_contributions_base"
+        "id, workspace_id, report_type, as_of_date, revision, status, base_currency, item_count, total_value_base, prepared_at, generated_at, contribution_baseline_id, contribution_baseline_date, cumulative_contributions_base, is_year_end_checkpoint"
       )
       .eq(
         "workspace_id",

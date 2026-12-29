@@ -604,6 +604,7 @@ export async function fetchTwelveDataQuote(
 export async function fetchBitvavoQuote(
   market: string,
   targetFriday: string,
+  priceType: "open" | "close" = "close",
 ): Promise<Quote> {
   const payload =
     await fetchJson(
@@ -639,7 +640,7 @@ export async function fetchBitvavoQuote(
               "Europe/Amsterdam",
             ),
           close:
-            parseNumber(candle[4]),
+            parseNumber(candle[priceType === "open" ? 1 : 4]),
           timestamp,
         };
       })
@@ -666,7 +667,7 @@ export async function fetchBitvavoQuote(
 
   if (!latest) {
     throw new Error(
-      `Bitvavo returned no completed BTC daily close through ${targetFriday}.`,
+      `Bitvavo returned no BTC daily ${priceType} through ${targetFriday}.`,
     );
   }
 
@@ -694,6 +695,7 @@ export async function fetchBitvavoQuote(
     metadata: {
       candleTimestamp:
         latest.timestamp,
+      priceType,
       interval: "1d",
       timeZone:
         "Europe/Amsterdam",

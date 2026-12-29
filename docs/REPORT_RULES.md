@@ -1675,3 +1675,48 @@ Possible later improvements:
 - dividend yield calculations,
 - cash-withdrawal events,
 - portfolio rebalancing analysis.
+
+## 24. Annual year-end checkpoint
+
+### 24.1 Reporting date and structure
+
+The annual checkpoint is dated December 29 every year.
+
+It uses the existing monthly report structure and frozen report items.
+Monthly reports dated December 29 are automatically marked with
+`is_year_end_checkpoint`.
+
+Chart 4 displays a distinct year-end checkpoint marker.
+The historical December 29, 2025 checkpoint is preserved.
+
+### 24.2 Valuation methodology
+
+For a regular trading day:
+
+- Polish equities and European ETFs: December 29 opening prices.
+- US equities: closing prices from the preceding trading session.
+- Bitcoin: December 29 daily opening price.
+- Foreign currencies: latest available NBP table A rates on or before the checkpoint date.
+- Government bonds: valuation applicable to the checkpoint date.
+- PPK: manually confirmed balances applicable to the checkpoint date.
+
+Actual quote dates, price types, providers and FX dates must be preserved.
+
+Future prices and future FX rates must not be used.
+
+### 24.3 Validation and persistence
+
+All held units-based positions require quantity-matched valuations.
+All active PPK accounts require exact reported-balance snapshots.
+
+The annual checkpoint must preserve the existing monthly reporting
+methodology, including the treatment of PPK and XIRR.
+
+Existing frozen reports must not be silently overwritten.
+
+### 24.4 Implementation status
+
+The annual report marker and market data preview are implemented.
+
+Automated snapshot persistence and non-trading-day fallback handling
+require further implementation and validation.

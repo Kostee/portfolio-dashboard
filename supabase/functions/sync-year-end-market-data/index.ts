@@ -15,6 +15,8 @@ import type {
   SourceRow,
 } from "../_shared/market-data-providers.ts";
 
+import { isWeekendDate, isValidPriorClose } from "../_shared/year-end-dates.ts";
+
 const EUROPE_EXCHANGES = new Set(["GPW", "XETRA", "LSE"]);
 const US_EXCHANGES = new Set(["NASDAQ", "NYSE"]);
 type YearEndRequest = {
@@ -164,6 +166,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
       .map((instrument) => instrument.id);
 
     const previousDate = addDays(targetDate, -1);
+    const isWeekend = isWeekendDate(targetDate);
 
     const workspaces = [...new Set(
       instruments.map((instrument) => instrument.workspace_id),
@@ -240,6 +243,43 @@ Deno.serve(async (request: Request): Promise<Response> => {
           continue;
         }
 
+        if (isWeekend) {
+          const result = await fetchInstrumentQuote(
+            instrument,
+            instrumentSources,
+            previousDate,
+            Deno.env.get("EODHD_API_KEY"),
+            Deno.env.get("ALPHA_VANTAGE_API_KEY"),
+            Deno.env.get("TWELVE_DATA_API_KEY"),
+          );
+
+          const quote = result.quote;
+
+          if (
+            result.status !== "success" ||
+            !quote ||
+            !isValidPriorClose(quote.priceDate, targetDate) ||
+            quote.currency !== instrument.default_currency ||
+            !Number.isFinite(quote.price) ||
+            quote.price <= 0
+          ) {
+            errors.push(`${instrument.name}: missing valid weekend close`);
+            continue;
+          }
+
+          proposals.push({
+            instrumentId: instrument.id,
+            ticker: instrument.ticker,
+            priceDate: quote.priceDate,
+            price: quote.price,
+            currency: quote.currency,
+            provider: quote.provider,
+            priceType: "close",
+          });
+
+          continue;
+        }
+
         const { data, error } = await supabase
           .from("instrument_daily_open_prices")
           .select("trading_date, open_price, currency, provider")
@@ -294,10 +334,10 @@ Deno.serve(async (request: Request): Promise<Response> => {
         if (
           result.status !== "success" ||
           !quote ||
-          quote.priceDate !== previousDate
+          !isValidPriorClose(quote.priceDate, targetDate)
         ) {
           errors.push(
-            `${result.ticker}: missing exact previous-day close`,
+            `${result.ticker}: missing valid preceding-session close`,
           );
           continue;
         }

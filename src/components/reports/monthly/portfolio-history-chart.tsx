@@ -227,9 +227,9 @@ export function PortfolioHistoryChart({
     );
 
   const topMargin = 165;
-  const bottomMargin = 175;
+  const bottomMargin = 195;
   const leftMargin = 145;
-  const rightMargin = 85;
+  const rightMargin = 115;
 
   const plotWidth =
     CHART_WIDTH -
@@ -475,6 +475,19 @@ export function PortfolioHistoryChart({
     });
   }
 
+  // Stagger nearby interval labels without changing the time axis.
+  for (let index = 1; index < intervalGainLabels.length; index += 1) {
+    const current = intervalGainLabels[index];
+    const previous = intervalGainLabels[index - 1];
+
+    if (
+      Math.abs(current.x - previous.x) < 110 &&
+      Math.abs(current.y - previous.y) < 24
+    ) {
+      current.y = previous.y + 24;
+    }
+  }
+
   const latestPoint =
     sortedPoints.at(-1) ?? null;
 
@@ -683,6 +696,14 @@ export function PortfolioHistoryChart({
             )
             .map((specialPoint) => (
               <g key={`year-end-guide:${specialPoint.point.historyPointId}`}>
+                <rect
+                  x={specialPoint.x - 15}
+                  y={topMargin}
+                  width={30}
+                  height={plotHeight}
+                  fill="#f1f5f9"
+                  opacity={0.65}
+                />
                 <line
                   x1={specialPoint.x}
                   y1={topMargin - 18}
@@ -742,6 +763,10 @@ export function PortfolioHistoryChart({
             (label) => (
               <text
                 key={label.key}
+                stroke="#ffffff"
+                strokeWidth={4}
+                strokeLinejoin="round"
+                paintOrder="stroke"
                 x={label.x}
                 y={label.y}
                 textAnchor="middle"
@@ -803,10 +828,10 @@ export function PortfolioHistoryChart({
 
                   <text
                     x={x}
-                    y={portfolioY - 18}
+                    y={portfolioY - (isSpecial ? 40 : 18)}
                     textAnchor="middle"
-                    fontSize={15}
-                    fontWeight={600}
+                    fontSize={isSpecial ? 18 : 15}
+                    fontWeight={isSpecial ? 700 : 600}
                     fill={PORTFOLIO_COLOR}
                   >
                     {formatAmount(
@@ -842,12 +867,11 @@ export function PortfolioHistoryChart({
                       <text
                         x={x}
                         y={
-                          contributionY +
-                          27
+                          contributionY + (isSpecial ? 48 : 27)
                         }
                         textAnchor="middle"
-                        fontSize={14}
-                        fontWeight={600}
+                        fontSize={isSpecial ? 17 : 14}
+                        fontWeight={isSpecial ? 700 : 600}
                         fill={PORTFOLIO_COLOR}
                       >
                         {formatAmount(
@@ -863,8 +887,7 @@ export function PortfolioHistoryChart({
                     x={x}
                     y={
                       topMargin +
-                      plotHeight +
-                      42
+                      plotHeight + (isSpecial ? 72 : 42)
                     }
                     textAnchor="middle"
                     fontSize={14}

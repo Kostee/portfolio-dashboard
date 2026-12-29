@@ -2530,6 +2530,13 @@ export type Database = {
       }
     }
     Functions: {
+      get_year_end_market_request_status: {
+        Args: {
+          p_workspace_id: string
+          p_target_date: string
+        }
+        Returns: string
+      }
       request_year_end_market_preview: {
         Args: {
           p_workspace_id: string

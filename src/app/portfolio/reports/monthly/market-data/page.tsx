@@ -443,6 +443,26 @@ export default async function MarketDataPage({
     annualPreviewResult?.error || annualReportResult?.error
   );
 
+  const annualStatusResult = isYearEnd
+    ? await supabase.rpc("get_year_end_market_request_status", {
+        p_workspace_id: membership.workspace_id,
+        p_target_date: asOfDate,
+      })
+    : null;
+
+  const annualStatus = annualStatusResult?.error
+    ? "unavailable"
+    : annualStatusResult?.data ?? "not_requested";
+
+  const annualStatusMessages: Record<string, string> = {
+    not_requested: "No market data request submitted.",
+    pending: "Collecting market data. Refresh this page shortly.",
+    ready: "Market data collected successfully.",
+    failed: "Market data collection failed. Retry after two minutes.",
+    expired: "Request expired. Please retry.",
+    unavailable: "Unable to determine request status.",
+  };
+
   const appliedMatch =
     successCode?.match(
       /^applied_(\d+)$/,
@@ -597,7 +617,11 @@ export default async function MarketDataPage({
               </form>
             )}
 
-            {annualPreview && (
+            <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+  {annualStatusMessages[annualStatus] ?? "Unknown request status."}
+</p>
+
+{annualPreview && annualStatus === "ready" && (
               <div className="mt-6">
                 <p className="text-sm text-slate-600">
                   Latest stored preview: {annualPreview.created_at}
@@ -607,18 +631,64 @@ export default async function MarketDataPage({
                   <summary className="cursor-pointer font-medium">
                     Instrument price proposals
                   </summary>
-                  <pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-slate-50 p-4 text-xs">
-                    {JSON.stringify(annualPreview.proposals, null, 2)}
-                  </pre>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b bg-slate-50">
+                        <tr>
+                          {["Instrument", "Quote date", "Price type", "Price", "Currency", "Provider"].map((heading) => (
+                            <th key={heading} className="px-3 py-2">{heading}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Array.isArray(annualPreview.proposals) &&
+                          annualPreview.proposals.map((item, index) => {
+                            if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+                            return (
+                              <tr key={index} className="border-b">
+                                {["ticker", "priceDate", "priceType", "price", "currency", "provider"].map((field) => (
+                                  <td key={field} className="whitespace-nowrap px-3 py-2">
+                                    {String(item[field] ?? "-")}
+                                  </td>
+                                ))}
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
                 </details>
 
                 <details open className="mt-4">
                   <summary className="cursor-pointer font-medium">
                     Exchange rates
                   </summary>
-                  <pre className="mt-3 overflow-auto rounded-lg bg-slate-50 p-4 text-xs">
-                    {JSON.stringify(annualPreview.fx_quotes, null, 2)}
-                  </pre>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b bg-slate-50">
+                        <tr>
+                          <th className="px-3 py-2">Currency</th>
+                          <th className="px-3 py-2">NBP date</th>
+                          <th className="px-3 py-2">PLN rate</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Array.isArray(annualPreview.fx_quotes) &&
+                          annualPreview.fx_quotes.map((item, index) => {
+                            if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+                            return (
+                              <tr key={index} className="border-b">
+                                {["code", "rateDate", "rate"].map((field) => (
+                                  <td key={field} className="px-3 py-2">
+                                    {String(item[field] ?? "-")}
+                                  </td>
+                                ))}
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
                 </details>
 
                 {canEdit && !annualReportExists && !annualQueryFailed && (

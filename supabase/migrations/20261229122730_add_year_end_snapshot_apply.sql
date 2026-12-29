@@ -258,6 +258,22 @@ begin
         )
     );
 
+    if public.get_year_end_market_request_status(
+        b.workspace_id, b.target_date
+    ) is distinct from 'ready' then
+        raise exception 'Latest market request is not ready';
+    end if;
+
+    if exists (
+        select 1
+        from public.year_end_market_previews newer
+        where newer.workspace_id = b.workspace_id
+          and newer.target_date = b.target_date
+          and newer.created_at > b.created_at
+    ) then
+        raise exception 'A newer market preview exists';
+    end if;
+
     if exists (
         select 1
         from public.portfolio_report_runs
@@ -444,6 +460,19 @@ revoke all on function public.apply_year_end_market_preview(uuid)
 grant execute on function public.apply_year_end_market_preview(uuid)
     to authenticated;
 
+create table public.year_end_market_request_limits (
+    workspace_id uuid not null references public.workspaces(id),
+    target_date date not null,
+    requested_at timestamptz not null default now(),
+    primary key (workspace_id, target_date)
+);
+
+alter table public.year_end_market_request_limits
+    enable row level security;
+
+revoke all on public.year_end_market_request_limits
+    from public, anon, authenticated;
+
 create function public.request_year_end_market_preview(
     p_workspace_id uuid,
     p_target_date date
@@ -454,6 +483,7 @@ security definer
 set search_path = ''
 as $$
 declare
+    v_request_id bigint;
     v_url text;
     v_key text;
     v_secret text;
@@ -486,6 +516,36 @@ begin
         raise exception 'Annual report already exists';
     end if;
 
+    perform pg_advisory_xact_lock(
+        hashtextextended(
+            p_workspace_id::text || ':monthly:' ||
+            p_target_date::text, 0
+        )
+    );
+
+    if exists (
+        select 1
+        from public.portfolio_report_runs
+        where workspace_id = p_workspace_id
+          and as_of_date = p_target_date
+          and report_type = 'monthly'
+    ) then
+        raise exception 'Annual report already exists';
+    end if;
+
+    insert into public.year_end_market_request_limits (
+        workspace_id, target_date, requested_at
+    )
+    values (p_workspace_id, p_target_date, now())
+    on conflict (workspace_id, target_date)
+    do update set requested_at = excluded.requested_at
+    where public.year_end_market_request_limits.requested_at
+        <= now() - interval '2 minutes';
+
+    if not found then
+        raise exception 'Please wait before requesting another preview';
+    end if;
+
     select decrypted_secret into strict v_url
     from vault.decrypted_secrets
     where name = 'market_sync_project_url';
@@ -498,7 +558,7 @@ begin
     from vault.decrypted_secrets
     where name = 'market_sync_cron_secret';
 
-    return net.http_post(
+    v_request_id := net.http_post(
         url := rtrim(v_url, '/') ||
             '/functions/v1/sync-year-end-market-data',
         headers := jsonb_build_object(
@@ -512,6 +572,13 @@ begin
         ),
         timeout_milliseconds := 120000
     );
+
+    update public.year_end_market_request_limits
+    set request_id = v_request_id
+    where workspace_id = p_workspace_id
+      and target_date = p_target_date;
+
+    return v_request_id;
 end;
 $$;
 
@@ -521,4 +588,109 @@ revoke all on function
 
 grant execute on function
     public.request_year_end_market_preview(uuid, date)
+    to authenticated;
+
+-- Prevent ordinary monthly close proposals on annual checkpoints.
+do $migration$
+declare
+    v_definition text;
+    v_modified text;
+begin
+    v_definition := pg_get_functiondef(
+        'public.apply_monthly_market_proposals(uuid,date)'::regprocedure
+    );
+
+    v_modified := regexp_replace(
+        v_definition,
+        '\mbegin\M',
+        E'begin\n    if extract(month from p_as_of_date) = 12 and extract(day from p_as_of_date) = 29 then\n        raise exception ''Use the annual market preview workflow'';\n    end if;',
+        'i'
+    );
+
+    if v_modified = v_definition then
+        raise exception 'Monthly proposal function guard could not be inserted';
+    end if;
+
+    execute v_modified;
+end;
+$migration$;
+
+alter table public.year_end_market_request_limits
+    add column request_id bigint;
+
+create function public.get_year_end_market_request_status(
+    p_workspace_id uuid,
+    p_target_date date
+)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+    v_requested_at timestamptz;
+    v_request_id bigint;
+    v_status_code integer;
+    v_timed_out boolean;
+    v_error text;
+begin
+    if auth.uid() is null or not exists (
+        select 1
+        from public.workspace_members
+        where workspace_id = p_workspace_id
+          and user_id = auth.uid()
+    ) then
+        raise exception 'Access denied';
+    end if;
+
+    select requested_at, request_id
+    into v_requested_at, v_request_id
+    from public.year_end_market_request_limits
+    where workspace_id = p_workspace_id
+      and target_date = p_target_date;
+
+    if not found then
+        return 'not_requested';
+    end if;
+
+    if exists (
+        select 1
+        from public.year_end_market_previews
+        where workspace_id = p_workspace_id
+          and target_date = p_target_date
+          and created_at >= v_requested_at
+    ) then
+        return 'ready';
+    end if;
+
+    select status_code, timed_out, error_msg
+    into v_status_code, v_timed_out, v_error
+    from net._http_response
+    where id = v_request_id;
+
+    if found then
+        if coalesce(v_timed_out, false)
+            or v_error is not null
+            or v_status_code is distinct from 200
+        then
+            return 'failed';
+        end if;
+
+        return 'failed';
+    end if;
+
+    if now() - v_requested_at > interval '3 minutes' then
+        return 'expired';
+    end if;
+
+    return 'pending';
+end;
+$function$;
+
+revoke all on function
+    public.get_year_end_market_request_status(uuid,date)
+    from public, anon;
+
+grant execute on function
+    public.get_year_end_market_request_status(uuid,date)
     to authenticated;

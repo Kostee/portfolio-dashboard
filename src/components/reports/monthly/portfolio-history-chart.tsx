@@ -43,7 +43,6 @@ const CHART_HEIGHT = 960;
 
 const PORTFOLIO_COLOR = "#111827";
 const CONTRIBUTION_COLOR = "#F59E0B";
-const SPECIAL_DATE = "2025-12-29";
 
 function formatAmount(
   value: number,
@@ -680,11 +679,10 @@ export function PortfolioHistoryChart({
           {positionedPoints
             .filter(
               ({ point }) =>
-                point.asOfDate ===
-                SPECIAL_DATE,
+                point.isYearEndCheckpoint,
             )
             .map((specialPoint) => (
-              <g key="year-end-guide">
+              <g key={`year-end-guide:${specialPoint.point.historyPointId}`}>
                 <line
                   x1={specialPoint.x}
                   y1={topMargin - 18}
@@ -773,8 +771,7 @@ export function PortfolioHistoryChart({
               } = positionedPoint;
 
               const isSpecial =
-                point.asOfDate ===
-                SPECIAL_DATE;
+                point.isYearEndCheckpoint;
 
               return (
                 <g

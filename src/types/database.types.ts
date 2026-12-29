@@ -1388,6 +1388,7 @@ export type Database = {
       }
       portfolio_report_runs: {
         Row: {
+          is_year_end_checkpoint: boolean | null
           as_of_date: string
           base_currency: string
           contribution_baseline_date: string | null

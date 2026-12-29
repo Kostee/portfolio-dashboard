@@ -88,9 +88,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
       }, 400);
     }
 
-    if (body.dryRun !== true) {
+    if (typeof body.dryRun !== "boolean") {
       return jsonResponse({
-        error: "Only dryRun is supported at this stage",
+        error: "Explicit dryRun flag is required",
       }, 400);
     }
 
@@ -377,24 +377,67 @@ Deno.serve(async (request: Request): Promise<Response> => {
       }
     }
 
+    const marketDataComplete =
+      instruments.length > 0 &&
+      missingSourceInstrumentIds.length === 0 &&
+      results.length === 1 &&
+      results.every((result) =>
+        result.errors.length === 0 &&
+        result.proposalCount === result.expectedInstrumentCount
+      );
+
+    const fxReady = ["EUR", "USD"].every((code) => {
+      const quote = fxQuotes.find((item) => item.code === code);
+      return quote &&
+        quote.rateDate >= addDays(targetDate, -7) &&
+        (isWeekend || quote.rateDate === targetDate);
+    });
+
+    let previewId: string | null = null;
+
+    if (!body.dryRun) {
+      if (!marketDataComplete || !fxReady) {
+        return jsonResponse({
+          error: "Market data or FX rates are incomplete",
+          marketDataComplete,
+          fxReady,
+          workspaces: results,
+        }, 409);
+      }
+
+      const { data, error } = await supabase.rpc(
+        "stage_year_end_market_preview",
+        {
+          p_workspace_id: workspaceId,
+          p_target_date: targetDate,
+          p_proposals: results[0].proposals,
+          p_fx_quotes: fxQuotes,
+        },
+      );
+
+      if (error || typeof data !== "string") {
+        throw new Error("Could not stage year-end preview");
+      }
+
+      previewId = data;
+    }
+
     return jsonResponse({
       targetDate,
       previousDate,
-      dryRun: true,
-      writesPerformed: false,
-      implementationStage: "validated-preview",
+      dryRun: body.dryRun,
+      writesPerformed: previewId !== null,
+      snapshotsWritten: false,
+      implementationStage: previewId
+        ? "staged-preview"
+        : "validated-preview",
+      previewId,
       heldInstrumentCount: heldIds.size,
       excludedHeldInstrumentIds,
       missingSourceInstrumentIds,
-      marketDataComplete:
-        instruments.length > 0 &&
-        missingSourceInstrumentIds.length === 0 &&
-        results.length > 0 &&
-        results.every((result) =>
-          result.errors.length === 0 &&
-          result.proposalCount === result.expectedInstrumentCount
-        ),
-      readyToApply: false,
+      marketDataComplete,
+      fxReady,
+      readyToApply: previewId !== null,
       fxQuotes,
       workspaces: results,
     });

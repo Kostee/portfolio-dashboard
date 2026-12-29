@@ -1,3 +1,75 @@
+create function public.expected_year_end_prior_session(
+    p_date date,
+    p_exchange text
+)
+returns date
+language plpgsql
+immutable
+strict
+security invoker
+set search_path = ''
+as $$
+declare
+    d date := p_date - 1;
+    christmas date := make_date(extract(year from p_date)::int, 12, 25);
+    observed date;
+    holidays date[];
+    h date;
+    candidate date;
+begin
+    if p_exchange in ('NYSE', 'NASDAQ') then
+        observed := christmas;
+        if extract(isodow from christmas) = 6 then
+            observed := christmas - 1;
+        elsif extract(isodow from christmas) = 7 then
+            observed := christmas + 1;
+        end if;
+        holidays := array[observed];
+
+    elsif p_exchange = 'LSE' then
+        holidays := array[christmas, christmas + 1];
+
+        foreach h in array array[christmas, christmas + 1] loop
+            if extract(isodow from h) in (6, 7) then
+                candidate := h + 1;
+
+                while extract(isodow from candidate) in (6, 7)
+                   or candidate = any(holidays) loop
+                    candidate := candidate + 1;
+                end loop;
+
+                holidays := array_append(holidays, candidate);
+            end if;
+        end loop;
+
+    elsif p_exchange in ('GPW', 'XETRA') then
+        holidays := array[
+            christmas - 1,
+            christmas,
+            christmas + 1,
+            christmas + 6
+        ];
+    else
+        raise exception 'Unsupported exchange';
+    end if;
+
+    while extract(isodow from d) in (6, 7)
+       or d = any(holidays) loop
+        d := d - 1;
+    end loop;
+
+    return d;
+end;
+$$;
+
+revoke all on function
+    public.expected_year_end_prior_session(date, text)
+    from public, anon;
+
+grant execute on function
+    public.expected_year_end_prior_session(date, text)
+    to authenticated, service_role;
+
 create table public.year_end_market_previews (
     id uuid primary key default gen_random_uuid(),
     workspace_id uuid not null references public.workspaces(id),
@@ -265,9 +337,10 @@ begin
                and v_weekend
            ) then
             if q."priceType" is distinct from 'close'
-            or q."priceDate" >= b.target_date
-            or q."priceDate" < b.target_date - 7
-            or extract(isodow from q."priceDate") in (6, 7)
+            or q."priceDate" is distinct from
+                public.expected_year_end_prior_session(
+                    b.target_date, p.exchange
+                )
             then
                 raise exception 'Invalid preceding close';
             end if;

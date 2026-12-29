@@ -15,7 +15,11 @@ import type {
   SourceRow,
 } from "../_shared/market-data-providers.ts";
 
-import { isWeekendDate, isValidPriorClose } from "../_shared/year-end-dates.ts";
+import {
+  isWeekendDate,
+  isExpectedYearEndSession,
+  previousYearEndSession,
+} from "../_shared/year-end-dates.ts";
 
 const EUROPE_EXCHANGES = new Set(["GPW", "XETRA", "LSE"]);
 const US_EXCHANGES = new Set(["NASDAQ", "NYSE"]);
@@ -243,7 +247,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
           continue;
         }
 
-        if (isWeekend) {
+        if (!isExpectedYearEndSession(targetDate, instrument.exchange ?? "")) {
           const result = await fetchInstrumentQuote(
             instrument,
             instrumentSources,
@@ -258,7 +262,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
           if (
             result.status !== "success" ||
             !quote ||
-            !isValidPriorClose(quote.priceDate, targetDate) ||
+            quote.priceDate !== previousYearEndSession(targetDate, instrument.exchange ?? "") ||
             quote.currency !== instrument.default_currency ||
             !Number.isFinite(quote.price) ||
             quote.price <= 0
@@ -330,11 +334,14 @@ Deno.serve(async (request: Request): Promise<Response> => {
 
       for (const result of usResults) {
         const quote = result.quote;
+        const instrument = usInstruments.find(
+          (item) => item.id === result.instrumentId
+        );
 
         if (
           result.status !== "success" ||
           !quote ||
-          !isValidPriorClose(quote.priceDate, targetDate)
+          !instrument || quote.priceDate !== previousYearEndSession(targetDate, instrument.exchange ?? "")
         ) {
           errors.push(
             `${result.ticker}: missing valid preceding-session close`,

@@ -43,7 +43,8 @@ export async function applyAutomaticMonthlyMarketProposals(
       : "";
 
   if (
-    !isValidIsoDate(asOfDate)
+    !isValidIsoDate(asOfDate) ||
+    asOfDate.endsWith("-12-29")
   ) {
     redirect(
       buildPath(

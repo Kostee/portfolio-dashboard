@@ -15,6 +15,12 @@ import type {
   SourceRow,
 } from "../_shared/market-data-providers.ts";
 
+import {
+  isWeekendDate,
+  isExpectedYearEndSession,
+  previousYearEndSession,
+} from "../_shared/year-end-dates.ts";
+
 const EUROPE_EXCHANGES = new Set(["GPW", "XETRA", "LSE"]);
 const US_EXCHANGES = new Set(["NASDAQ", "NYSE"]);
 type YearEndRequest = {
@@ -86,9 +92,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
       }, 400);
     }
 
-    if (body.dryRun !== true) {
+    if (typeof body.dryRun !== "boolean") {
       return jsonResponse({
-        error: "Only dryRun is supported at this stage",
+        error: "Explicit dryRun flag is required",
       }, 400);
     }
 
@@ -164,6 +170,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
       .map((instrument) => instrument.id);
 
     const previousDate = addDays(targetDate, -1);
+    const isWeekend = isWeekendDate(targetDate);
 
     const workspaces = [...new Set(
       instruments.map((instrument) => instrument.workspace_id),
@@ -240,6 +247,43 @@ Deno.serve(async (request: Request): Promise<Response> => {
           continue;
         }
 
+        if (!isExpectedYearEndSession(targetDate, instrument.exchange ?? "")) {
+          const result = await fetchInstrumentQuote(
+            instrument,
+            instrumentSources,
+            previousDate,
+            Deno.env.get("EODHD_API_KEY"),
+            Deno.env.get("ALPHA_VANTAGE_API_KEY"),
+            Deno.env.get("TWELVE_DATA_API_KEY"),
+          );
+
+          const quote = result.quote;
+
+          if (
+            result.status !== "success" ||
+            !quote ||
+            quote.priceDate !== previousYearEndSession(targetDate, instrument.exchange ?? "") ||
+            quote.currency !== instrument.default_currency ||
+            !Number.isFinite(quote.price) ||
+            quote.price <= 0
+          ) {
+            errors.push(`${instrument.name}: missing valid weekend close`);
+            continue;
+          }
+
+          proposals.push({
+            instrumentId: instrument.id,
+            ticker: instrument.ticker,
+            priceDate: quote.priceDate,
+            price: quote.price,
+            currency: quote.currency,
+            provider: quote.provider,
+            priceType: "close",
+          });
+
+          continue;
+        }
+
         const { data, error } = await supabase
           .from("instrument_daily_open_prices")
           .select("trading_date, open_price, currency, provider")
@@ -290,14 +334,17 @@ Deno.serve(async (request: Request): Promise<Response> => {
 
       for (const result of usResults) {
         const quote = result.quote;
+        const instrument = usInstruments.find(
+          (item) => item.id === result.instrumentId
+        );
 
         if (
           result.status !== "success" ||
           !quote ||
-          quote.priceDate !== previousDate
+          !instrument || quote.priceDate !== previousYearEndSession(targetDate, instrument.exchange ?? "")
         ) {
           errors.push(
-            `${result.ticker}: missing exact previous-day close`,
+            `${result.ticker}: missing valid preceding-session close`,
           );
           continue;
         }
@@ -337,24 +384,67 @@ Deno.serve(async (request: Request): Promise<Response> => {
       }
     }
 
+    const marketDataComplete =
+      instruments.length > 0 &&
+      missingSourceInstrumentIds.length === 0 &&
+      results.length === 1 &&
+      results.every((result) =>
+        result.errors.length === 0 &&
+        result.proposalCount === result.expectedInstrumentCount
+      );
+
+    const fxReady = ["EUR", "USD"].every((code) => {
+      const quote = fxQuotes.find((item) => item.code === code);
+      return quote &&
+        quote.rateDate >= addDays(targetDate, -7) &&
+        (isWeekend || quote.rateDate === targetDate);
+    });
+
+    let previewId: string | null = null;
+
+    if (!body.dryRun) {
+      if (!marketDataComplete || !fxReady) {
+        return jsonResponse({
+          error: "Market data or FX rates are incomplete",
+          marketDataComplete,
+          fxReady,
+          workspaces: results,
+        }, 409);
+      }
+
+      const { data, error } = await supabase.rpc(
+        "stage_year_end_market_preview",
+        {
+          p_workspace_id: workspaceId,
+          p_target_date: targetDate,
+          p_proposals: results[0].proposals,
+          p_fx_quotes: fxQuotes,
+        },
+      );
+
+      if (error || typeof data !== "string") {
+        throw new Error("Could not stage year-end preview");
+      }
+
+      previewId = data;
+    }
+
     return jsonResponse({
       targetDate,
       previousDate,
-      dryRun: true,
-      writesPerformed: false,
-      implementationStage: "validated-preview",
+      dryRun: body.dryRun,
+      writesPerformed: previewId !== null,
+      snapshotsWritten: false,
+      implementationStage: previewId
+        ? "staged-preview"
+        : "validated-preview",
+      previewId,
       heldInstrumentCount: heldIds.size,
       excludedHeldInstrumentIds,
       missingSourceInstrumentIds,
-      marketDataComplete:
-        instruments.length > 0 &&
-        missingSourceInstrumentIds.length === 0 &&
-        results.length > 0 &&
-        results.every((result) =>
-          result.errors.length === 0 &&
-          result.proposalCount === result.expectedInstrumentCount
-        ),
-      readyToApply: false,
+      marketDataComplete,
+      fxReady,
+      readyToApply: previewId !== null,
       fxQuotes,
       workspaces: results,
     });

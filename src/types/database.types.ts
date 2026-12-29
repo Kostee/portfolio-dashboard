@@ -14,6 +14,7 @@ export type Database = {
   }
   graphql_public: {
     Tables: {
+
       [_ in never]: never
     }
     Views: {
@@ -39,6 +40,38 @@ export type Database = {
   }
   public: {
     Tables: {
+      year_end_market_previews: {
+        Row: {
+          id: string
+          workspace_id: string
+          target_date: string
+          positions: Json
+          proposals: Json
+          fx_quotes: Json
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          workspace_id: string
+          target_date: string
+          positions: Json
+          proposals: Json
+          fx_quotes: Json
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          workspace_id?: string
+          target_date?: string
+          positions?: Json
+          proposals?: Json
+          fx_quotes?: Json
+          created_at?: string
+        }
+        Relationships: []
+      }
+
+
       accounts: {
         Row: {
           account_type: Database["public"]["Enums"]["account_type"]
@@ -2497,6 +2530,38 @@ export type Database = {
       }
     }
     Functions: {
+      get_year_end_market_request_status: {
+        Args: {
+          p_workspace_id: string
+          p_target_date: string
+        }
+        Returns: string
+      }
+      request_year_end_market_preview: {
+        Args: {
+          p_workspace_id: string
+          p_target_date: string
+        }
+        Returns: number
+      }
+      apply_year_end_market_preview: {
+        Args: { p_preview_id: string }
+        Returns: number
+      }
+      expected_year_end_prior_session: {
+        Args: { p_date: string; p_exchange: string }
+        Returns: string
+      }
+      stage_year_end_market_preview: {
+        Args: {
+          p_workspace_id: string
+          p_target_date: string
+          p_proposals: Json
+          p_fx_quotes: Json
+        }
+        Returns: string
+      }
+
       apply_monthly_market_proposals: {
         Args: { p_as_of_date: string; p_workspace_id: string }
         Returns: number

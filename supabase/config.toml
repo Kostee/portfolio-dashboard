@@ -415,3 +415,6 @@ enabled = true
 
 [functions.sync-government-bond-valuations]
 verify_jwt = false
+
+[functions.sync-year-end-market-data]
+verify_jwt = false

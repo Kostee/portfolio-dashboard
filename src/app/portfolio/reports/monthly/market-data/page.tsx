@@ -8,6 +8,8 @@ import {
 } from "../../../operations/form-helpers";
 import {
   applyAutomaticMonthlyMarketProposals,
+  requestYearEndMarketPreview,
+  applyYearEndMarketPreview,
 } from "./actions";
 
 type MarketDataPageProps = {
@@ -410,6 +412,37 @@ export default async function MarketDataPage({
     membership.role ===
       "editor";
 
+  const isYearEnd = asOfDate.endsWith("-12-29");
+  const warsawToday = getDateInTimeZone("Europe/Warsaw");
+
+  const annualPreviewResult = isYearEnd
+    ? await supabase
+        .from("year_end_market_previews")
+        .select("id, created_at, proposals, fx_quotes, positions")
+        .eq("workspace_id", membership.workspace_id)
+        .eq("target_date", asOfDate)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+    : null;
+
+  const annualReportResult = isYearEnd
+    ? await supabase
+        .from("portfolio_report_runs")
+        .select("id")
+        .eq("workspace_id", membership.workspace_id)
+        .eq("report_type", "monthly")
+        .eq("as_of_date", asOfDate)
+        .limit(1)
+        .maybeSingle()
+    : null;
+
+  const annualPreview = annualPreviewResult?.data;
+  const annualReportExists = Boolean(annualReportResult?.data);
+  const annualQueryFailed = Boolean(
+    annualPreviewResult?.error || annualReportResult?.error
+  );
+
   const appliedMatch =
     successCode?.match(
       /^applied_(\d+)$/,
@@ -518,6 +551,95 @@ export default async function MarketDataPage({
           </div>
         </section>
 
+        {isYearEnd && (
+          <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 className="text-xl font-semibold">
+              Year-end checkpoint
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              European session opens, preceding US session closes,
+              BTC daily open and NBP exchange rates.
+              Non-trading days use the preceding European session close.
+            </p>
+
+            {annualQueryFailed && (
+              <p className="mt-4 text-sm text-red-700">
+                Unable to load annual checkpoint status.
+              </p>
+            )}
+
+            {annualReportExists && (
+              <p className="mt-4 font-medium text-emerald-700">
+                Annual report already exists. Valuations are locked.
+              </p>
+            )}
+
+            {successCode === "year_end_requested" && (
+              <p className="mt-4 text-sm text-slate-700">
+                Request submitted. Refresh this page after market data
+                collection finishes.
+              </p>
+            )}
+
+            {errorCode?.startsWith("year_end_") && (
+              <p className="mt-4 text-sm text-red-700">
+                Annual market data operation failed. No success is confirmed.
+              </p>
+            )}
+
+            {canEdit && !annualReportExists && !annualQueryFailed &&
+              asOfDate === warsawToday && (
+              <form action={requestYearEndMarketPreview} className="mt-4">
+                <input type="hidden" name="asOfDate" value={asOfDate} />
+                <button className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white">
+                  Fetch annual market data
+                </button>
+              </form>
+            )}
+
+            {annualPreview && (
+              <div className="mt-6">
+                <p className="text-sm text-slate-600">
+                  Latest stored preview: {annualPreview.created_at}
+                </p>
+
+                <details open className="mt-4">
+                  <summary className="cursor-pointer font-medium">
+                    Instrument price proposals
+                  </summary>
+                  <pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-slate-50 p-4 text-xs">
+                    {JSON.stringify(annualPreview.proposals, null, 2)}
+                  </pre>
+                </details>
+
+                <details open className="mt-4">
+                  <summary className="cursor-pointer font-medium">
+                    Exchange rates
+                  </summary>
+                  <pre className="mt-3 overflow-auto rounded-lg bg-slate-50 p-4 text-xs">
+                    {JSON.stringify(annualPreview.fx_quotes, null, 2)}
+                  </pre>
+                </details>
+
+                {canEdit && !annualReportExists && !annualQueryFailed && (
+                  <form action={applyYearEndMarketPreview} className="mt-4">
+                    <input type="hidden" name="asOfDate" value={asOfDate} />
+                    <input type="hidden" name="previewId" value={annualPreview.id} />
+                    <button className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white">
+                      Accept annual market valuations
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            <p className="mt-5 text-sm text-slate-600">
+              Government bonds and PPK valuations must be completed
+              separately before generating the annual report.
+            </p>
+          </section>
+        )}
+
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div>
@@ -545,7 +667,7 @@ export default async function MarketDataPage({
               )}
             </div>
 
-            {canEdit && readyCount > 0 && (
+            {!isYearEnd && canEdit && readyCount > 0 && (
               <form
                 action={
                   applyAutomaticMonthlyMarketProposals

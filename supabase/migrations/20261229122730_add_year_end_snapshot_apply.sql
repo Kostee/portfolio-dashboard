@@ -443,3 +443,82 @@ revoke all on function public.apply_year_end_market_preview(uuid)
 
 grant execute on function public.apply_year_end_market_preview(uuid)
     to authenticated;
+
+create function public.request_year_end_market_preview(
+    p_workspace_id uuid,
+    p_target_date date
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+    v_url text;
+    v_key text;
+    v_secret text;
+begin
+    if auth.uid() is null
+       or not exists (
+           select 1
+           from public.workspace_members m
+           where m.workspace_id = p_workspace_id
+             and m.user_id = auth.uid()
+             and m.role in ('admin', 'editor')
+       ) then
+        raise exception 'Forbidden';
+    end if;
+
+    if p_target_date is distinct from
+        (now() at time zone 'Europe/Warsaw')::date
+       or extract(month from p_target_date) <> 12
+       or extract(day from p_target_date) <> 29 then
+        raise exception 'Invalid annual checkpoint date';
+    end if;
+
+    if exists (
+        select 1
+        from public.portfolio_report_runs
+        where workspace_id = p_workspace_id
+          and report_type = 'monthly'
+          and as_of_date = p_target_date
+    ) then
+        raise exception 'Annual report already exists';
+    end if;
+
+    select decrypted_secret into strict v_url
+    from vault.decrypted_secrets
+    where name = 'market_sync_project_url';
+
+    select decrypted_secret into strict v_key
+    from vault.decrypted_secrets
+    where name = 'market_sync_publishable_key';
+
+    select decrypted_secret into strict v_secret
+    from vault.decrypted_secrets
+    where name = 'market_sync_cron_secret';
+
+    return net.http_post(
+        url := rtrim(v_url, '/') ||
+            '/functions/v1/sync-year-end-market-data',
+        headers := jsonb_build_object(
+            'Content-Type', 'application/json',
+            'apikey', v_key,
+            'x-market-sync-secret', v_secret
+        ),
+        body := jsonb_build_object(
+            'workspaceId', p_workspace_id,
+            'dryRun', false
+        ),
+        timeout_milliseconds := 120000
+    );
+end;
+$$;
+
+revoke all on function
+    public.request_year_end_market_preview(uuid, date)
+    from public, anon;
+
+grant execute on function
+    public.request_year_end_market_preview(uuid, date)
+    to authenticated;
